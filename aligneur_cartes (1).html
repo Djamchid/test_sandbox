@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Aligneur d'images</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { font-family: Arial, sans-serif; margin: 0; padding: 15px; background: #1a1a2e; color: #eee; }
+        h1 { text-align: center; margin: 0 0 15px 0; font-size: 1.5em; }
+        .upload-zone { display: flex; gap: 15px; margin-bottom: 15px; }
+        .upload-box { flex: 1; background: #252540; border: 2px dashed #555; border-radius: 8px; padding: 15px; text-align: center; }
+        .upload-box.has-image { border-style: solid; border-color: #4a4a8a; }
+        .upload-box h3 { margin: 0 0 10px 0; color: #aaa; }
+        .upload-box input[type="file"] { display: none; }
+        .upload-box label { display: inline-block; background: #4a4a8a; color: white; padding: 8px 20px; border-radius: 5px; cursor: pointer; }
+        .upload-box label:hover { background: #6a6aaa; }
+        .upload-box .filename { margin-top: 8px; font-size: 0.9em; color: #8f8; }
+        
+        .container { display: flex; gap: 10px; }
+        .map-container { flex: 1; position: relative; overflow: hidden; }
+        .map-container h2 { text-align: center; margin: 5px 0; font-size: 1.1em; }
+        .img-wrapper { position: relative; display: inline-block; max-width: 100%; }
+        .img-wrapper img { max-width: 100%; cursor: crosshair; border: 2px solid #444; display: block; }
+        .point { position: absolute; width: 14px; height: 14px; border-radius: 50%; transform: translate(-50%, -50%); 
+                 border: 2px solid white; box-shadow: 0 0 4px black; cursor: pointer; z-index: 10; }
+        .point span { position: absolute; top: -20px; left: 50%; transform: translateX(-50%); 
+                      font-size: 12px; font-weight: bold; color: white; text-shadow: 1px 1px 2px black; }
+        
+        .controls { margin: 15px 0; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        button { background: #4a4a8a; color: white; border: none; padding: 10px 18px; cursor: pointer; border-radius: 5px; font-size: 14px; }
+        button:hover { background: #6a6aaa; }
+        button:disabled { background: #333; color: #666; cursor: not-allowed; }
+        button.primary { background: #2a8a4a; }
+        button.primary:hover { background: #3aba6a; }
+        
+        #results { padding: 12px; background: #252540; border-radius: 5px; font-family: monospace; font-size: 13px; margin-bottom: 15px; }
+        .instructions { background: #252540; padding: 10px 15px; border-radius: 5px; margin-bottom: 15px; font-size: 13px; line-height: 1.5; }
+        .instructions ol { margin: 5px 0; padding-left: 20px; }
+        
+        #preview-section { display: none; margin-top: 20px; }
+        #preview-section h2 { text-align: center; }
+        #preview-canvas { max-width: 100%; border: 2px solid #444; display: block; margin: 0 auto; }
+        
+        .slider-container { display: flex; align-items: center; gap: 10px; }
+        .slider-container input[type="range"] { width: 150px; }
+    </style>
+</head>
+<body>
+    <h1>🗺️ Aligneur d'images par points de correspondance</h1>
+    
+    <div class="instructions">
+        <ol>
+            <li><strong>Chargez l'image de référence</strong> (celle qui ne bougera pas)</li>
+            <li><strong>Chargez l'image à aligner</strong> (celle qui sera redimensionnée/déplacée)</li>
+            <li><strong>Cliquez sur 2+ points identiques</strong> sur chaque image (intersections, coins, repères...)</li>
+            <li><strong>Générez l'aperçu</strong> pour voir le résultat et ajuster l'opacité</li>
+        </ol>
+    </div>
+    
+    <div class="upload-zone">
+        <div class="upload-box" id="ref-box">
+            <h3>📍 Image de RÉFÉRENCE</h3>
+            <label for="ref-input">Choisir un fichier</label>
+            <input type="file" id="ref-input" accept="image/*">
+            <div class="filename" id="ref-filename"></div>
+        </div>
+        <div class="upload-box" id="align-box">
+            <h3>🔄 Image à ALIGNER</h3>
+            <label for="align-input">Choisir un fichier</label>
+            <input type="file" id="align-input" accept="image/*">
+            <div class="filename" id="align-filename"></div>
+        </div>
+    </div>
+    
+    <div class="container" id="images-container" style="display:none;">
+        <div class="map-container">
+            <h2>Référence (fixe)</h2>
+            <div class="img-wrapper" id="ref-wrapper">
+                <img id="ref-img" onclick="addPoint(event, 'ref')">
+            </div>
+        </div>
+        <div class="map-container">
+            <h2>À aligner</h2>
+            <div class="img-wrapper" id="align-wrapper">
+                <img id="align-img" onclick="addPoint(event, 'align')">
+            </div>
+        </div>
+    </div>
+    
+    <div id="results">En attente des images...</div>
+    
+    <div class="controls">
+        <button onclick="clearPoints()">🗑️ Effacer points</button>
+        <button onclick="undoLast()">↩️ Annuler</button>
+        <button onclick="copyResults()">📋 Copier coordonnées</button>
+        <button class="primary" id="generate-btn" onclick="generatePreview()" disabled>✨ Générer aperçu</button>
+    </div>
+    
+    <div id="preview-section">
+        <h2>Aperçu de l'alignement</h2>
+        <div class="controls">
+            <div class="slider-container">
+                <label>Opacité overlay:</label>
+                <input type="range" id="opacity-slider" min="0" max="100" value="50" oninput="updatePreview()">
+                <span id="opacity-value">50%</span>
+            </div>
+            <button onclick="downloadResult('aligned')">💾 Télécharger image alignée</button>
+            <button onclick="downloadResult('overlay')">💾 Télécharger superposition</button>
+        </div>
+        <canvas id="preview-canvas"></canvas>
+    </div>
+    
+    <script>
+        const colors = ['#ff4444', '#44ff44', '#4444ff', '#ffff44', '#ff44ff', '#44ffff', '#ff8844', '#88ff44'];
+        let points = { ref: [], align: [] };
+        let currentColor = 0;
+        let waitingFor = 'ref';
+        let refImage = null, alignImage = null;
+        let transform = null;
+        
+        // File loading
+        document.getElementById('ref-input').onchange = (e) => loadImage(e, 'ref');
+        document.getElementById('align-input').onchange = (e) => loadImage(e, 'align');
+        
+        function loadImage(e, type) {
+            const file = e.target.files[0];
+            if (!file) return;
+            
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                const img = document.getElementById(type + '-img');
+                img.src = ev.target.result;
+                img.onload = () => {
+                    if (type === 'ref') refImage = img;
+                    else alignImage = img;
+                    
+                    document.getElementById(type + '-box').classList.add('has-image');
+                    document.getElementById(type + '-filename').textContent = file.name;
+                    
+                    if (refImage && alignImage) {
+                        document.getElementById('images-container').style.display = 'flex';
+                        updateResults();
+                    }
+                };
+            };
+            reader.readAsDataURL(file);
+        }
+        
+        function addPoint(e, map) {
+            if (!refImage || !alignImage) return;
+            
+            const img = document.getElementById(map + '-img');
+            const rect = img.getBoundingClientRect();
+            const scaleX = img.naturalWidth / rect.width;
+            const scaleY = img.naturalHeight / rect.height;
+            const x = Math.round((e.clientX - rect.left) * scaleX);
+            const y = Math.round((e.clientY - rect.top) * scaleY);
+            
+            if (map === 'ref' && waitingFor === 'ref') {
+                points.ref.push({x, y, color: colors[currentColor]});
+                waitingFor = 'align';
+            } else if (map === 'align' && waitingFor === 'align') {
+                points.align.push({x, y, color: colors[currentColor]});
+                currentColor = (currentColor + 1) % colors.length;
+                waitingFor = 'ref';
+            } else {
+                alert('Cliquez d\'abord sur ' + (waitingFor === 'ref' ? 'l\'image de RÉFÉRENCE (gauche)' : 'l\'image à ALIGNER (droite)'));
+                return;
+            }
+            
+            renderPoints();
+            updateResults();
+        }
+        
+        function renderPoints() {
+            ['ref', 'align'].forEach(map => {
+                const wrapper = document.getElementById(map + '-wrapper');
+                const img = document.getElementById(map + '-img');
+                wrapper.querySelectorAll('.point').forEach(p => p.remove());
+                
+                const rect = img.getBoundingClientRect();
+                const scaleX = rect.width / img.naturalWidth;
+                const scaleY = rect.height / img.naturalHeight;
+                
+                points[map].forEach((p, i) => {
+                    const dot = document.createElement('div');
+                    dot.className = 'point';
+                    dot.style.left = (p.x * scaleX) + 'px';
+                    dot.style.top = (p.y * scaleY) + 'px';
+                    dot.style.background = p.color;
+                    dot.innerHTML = '<span>' + (i+1) + '</span>';
+                    wrapper.appendChild(dot);
+                });
+            });
+        }
+        
+        function updateResults() {
+            const n = Math.min(points.ref.length, points.align.length);
+            let html = '<strong>Points de correspondance:</strong><br>';
+            
+            if (!refImage || !alignImage) {
+                html = 'Chargez les deux images pour commencer.';
+            } else if (n === 0) {
+                html += 'Aucun point. ' + (waitingFor === 'align' ? '→ Cliquez sur l\'image à aligner (droite)' : '→ Cliquez sur l\'image de référence (gauche)');
+            } else {
+                for (let i = 0; i < n; i++) {
+                    const r = points.ref[i], a = points.align[i];
+                    html += '<span style="color:' + r.color + '">●</span> Point ' + (i+1) + 
+                            ': Réf(' + r.x + ',' + r.y + ') ↔ Align(' + a.x + ',' + a.y + ')<br>';
+                }
+                if (points.ref.length > points.align.length) {
+                    html += '<br><em>→ Cliquez sur l\'image à aligner pour compléter le point ' + points.ref.length + '</em>';
+                }
+            }
+            
+            document.getElementById('results').innerHTML = html;
+            document.getElementById('generate-btn').disabled = n < 2;
+        }
+        
+        function clearPoints() {
+            points = { ref: [], align: [] };
+            currentColor = 0;
+            waitingFor = 'ref';
+            transform = null;
+            document.getElementById('preview-section').style.display = 'none';
+            renderPoints();
+            updateResults();
+        }
+        
+        function undoLast() {
+            if (waitingFor === 'align' && points.ref.length > points.align.length) {
+                points.ref.pop();
+                waitingFor = 'ref';
+            } else if (points.align.length > 0) {
+                points.align.pop();
+                points.ref.pop();
+                waitingFor = 'ref';
+            }
+            renderPoints();
+            updateResults();
+        }
+        
+        function copyResults() {
+            const n = Math.min(points.ref.length, points.align.length);
+            let text = 'POINTS_REF = [' + points.ref.slice(0,n).map(p => '(' + p.x + ',' + p.y + ')').join(', ') + ']\n';
+            text += 'POINTS_ALIGN = [' + points.align.slice(0,n).map(p => '(' + p.x + ',' + p.y + ')').join(', ') + ']';
+            navigator.clipboard.writeText(text);
+            alert('Copié!');
+        }
+        
+        function calculateTransform() {
+            const n = Math.min(points.ref.length, points.align.length);
+            if (n < 2) return null;
+            
+            // Calculate scale from distances between points
+            let totalScaleX = 0, totalScaleY = 0, count = 0;
+            for (let i = 0; i < n; i++) {
+                for (let j = i + 1; j < n; j++) {
+                    const dxRef = points.ref[j].x - points.ref[i].x;
+                    const dyRef = points.ref[j].y - points.ref[i].y;
+                    const dxAlign = points.align[j].x - points.align[i].x;
+                    const dyAlign = points.align[j].y - points.align[i].y;
+                    
+                    if (Math.abs(dxAlign) > 10) totalScaleX += dxRef / dxAlign;
+                    if (Math.abs(dyAlign) > 10) totalScaleY += dyRef / dyAlign;
+                    count++;
+                }
+            }
+            
+            const scaleX = totalScaleX / count || 1;
+            const scaleY = totalScaleY / count || 1;
+            const scale = (scaleX + scaleY) / 2;
+            
+            // Calculate offset using centroid
+            let refCX = 0, refCY = 0, alignCX = 0, alignCY = 0;
+            for (let i = 0; i < n; i++) {
+                refCX += points.ref[i].x;
+                refCY += points.ref[i].y;
+                alignCX += points.align[i].x * scale;
+                alignCY += points.align[i].y * scale;
+            }
+            refCX /= n; refCY /= n;
+            alignCX /= n; alignCY /= n;
+            
+            return {
+                scale: scale,
+                offsetX: refCX - alignCX,
+                offsetY: refCY - alignCY
+            };
+        }
+        
+        function generatePreview() {
+            transform = calculateTransform();
+            if (!transform) return;
+            
+            document.getElementById('preview-section').style.display = 'block';
+            updatePreview();
+        }
+        
+        function updatePreview() {
+            if (!transform || !refImage || !alignImage) return;
+            
+            const canvas = document.getElementById('preview-canvas');
+            const ctx = canvas.getContext('2d');
+            const opacity = document.getElementById('opacity-slider').value / 100;
+            document.getElementById('opacity-value').textContent = Math.round(opacity * 100) + '%';
+            
+            canvas.width = refImage.naturalWidth;
+            canvas.height = refImage.naturalHeight;
+            
+            // Draw scaled and offset align image
+            ctx.save();
+            ctx.translate(transform.offsetX, transform.offsetY);
+            ctx.scale(transform.scale, transform.scale);
+            ctx.drawImage(alignImage, 0, 0);
+            ctx.restore();
+            
+            // Draw reference image with opacity
+            ctx.globalAlpha = opacity;
+            ctx.drawImage(refImage, 0, 0);
+            ctx.globalAlpha = 1;
+        }
+        
+        function downloadResult(type) {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            canvas.width = refImage.naturalWidth;
+            canvas.height = refImage.naturalHeight;
+            
+            if (type === 'aligned') {
+                // Export only the aligned image (transformed, no reference)
+                ctx.translate(transform.offsetX, transform.offsetY);
+                ctx.scale(transform.scale, transform.scale);
+                ctx.drawImage(alignImage, 0, 0);
+            } else {
+                // Export overlay
+                ctx.translate(transform.offsetX, transform.offsetY);
+                ctx.scale(transform.scale, transform.scale);
+                ctx.drawImage(alignImage, 0, 0);
+                ctx.setTransform(1, 0, 0, 1, 0, 0);
+                const opacity = document.getElementById('opacity-slider').value / 100;
+                ctx.globalAlpha = opacity;
+                ctx.drawImage(refImage, 0, 0);
+            }
+            
+            const link = document.createElement('a');
+            link.download = type === 'aligned' ? 'image_alignee.png' : 'overlay.png';
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+        }
+        
+        window.onresize = renderPoints;
+    </script>
+</body>
+</html>
